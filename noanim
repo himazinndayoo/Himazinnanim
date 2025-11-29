@@ -1,0 +1,212 @@
+-- Services
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local player = Players.LocalPlayer
+local RunService = game:GetService("RunService")
+
+-- ScreenGui
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "UnwalkGui"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = player:WaitForChild("PlayerGui")
+
+-- ボタン作成
+local button = Instance.new("TextButton")
+button.Size = UDim2.new(0, 200, 0, 50)
+button.Position = UDim2.new(0, 20, 0, 20) -- 初期位置
+button.Text = "Unwalk Animation"
+button.BackgroundTransparency = 0
+button.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+button.TextColor3 = Color3.fromRGB(255, 255, 255)
+button.Font = Enum.Font.GothamBold
+button.TextScaled = true
+button.AutoButtonColor = false
+button.Parent = screenGui
+
+-- 角丸
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 12)
+corner.Parent = button
+
+-- グラデーション
+local gradient = Instance.new("UIGradient")
+gradient.Color = ColorSequence.new{
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 100, 100)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 50, 50))
+}
+gradient.Rotation = 45
+gradient.Parent = button
+
+-- ホバー効果
+button.MouseEnter:Connect(function()
+    button.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+end)
+button.MouseLeave:Connect(function()
+    button.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+end)
+
+-- 押下アニメ（軽く縮む）
+button.MouseButton1Down:Connect(function()
+    button.Size = UDim2.new(0, 190, 0, 45)
+end)
+button.MouseButton1Up:Connect(function()
+    button.Size = UDim2.new(0, 200, 0, 50)
+end)
+
+-- ===== ドラッグ可能 + 端スナップ =====
+local dragging = false
+local dragStart, startPos, activeInput
+local snapThreshold = 20 -- ピクセル以内でスナップ
+
+button.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        activeInput = input
+        dragStart = input.Position
+        startPos = button.Position
+
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+                activeInput = nil
+                -- ドラッグ終了後に端にスナップ
+                local screenSize = workspace.CurrentCamera.ViewportSize
+                local posX = button.Position.X.Offset
+                local posY = button.Position.Y.Offset
+                if posX < snapThreshold then
+                    posX = 0
+                elseif posX + button.AbsoluteSize.X > screenSize.X - snapThreshold then
+                    posX = screenSize.X - button.AbsoluteSize.X
+                end
+                if posY < snapThreshold then
+                    posY = 0
+                elseif posY + button.AbsoluteSize.Y > screenSize.Y - snapThreshold then
+                    posY = screenSize.Y - button.AbsoluteSize.Y
+                end
+                button.Position = UDim2.new(0, posX, 0, posY)
+            end
+        end)
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and input == activeInput then
+        local delta = input.Position - dragStart
+        button.Position = UDim2.new(
+            startPos.X.Scale,
+            startPos.X.Offset + delta.X,
+            startPos.Y.Scale,
+            startPos.Y.Offset + delta.Y
+        )
+    end
+end)
+
+-- ===== Unwalk機能 =====
+local unwalk = false
+local savedAnims = {}
+local watcher
+
+local function isWalkAnim(anim)
+    return anim and anim:IsA("Animation") and anim.Name:lower():find("walk")
+end
+
+local function stopWalks(hum)
+    if not hum then return end
+    for _, t in ipairs(hum:GetPlayingAnimationTracks()) do
+        if t.Name:lower():find("walk") then
+            t:Stop()
+        end
+    end
+end
+
+local function saveAndClear(anim)
+    for _, v in ipairs(savedAnims) do
+        if v.instance == anim then return end
+    end
+    table.insert(savedAnims, {instance = anim, id = anim.AnimationId})
+    anim.AnimationId = ""
+end
+
+local function restoreAnims()
+    for _, v in ipairs(savedAnims) do
+        if v.instance then
+            v.instance.AnimationId = v.id
+        end
+    end
+end
+
+local function added(desc)
+    if unwalk and isWalkAnim(desc) then
+        saveAndClear(desc)
+    end
+end
+
+local function scan(character)
+    local animate = character and character:FindFirstChild("Animate")
+    if not animate then return end
+    local function clear(folder, name)
+        local anim = folder and folder:FindFirstChild(name)
+        if anim and anim:IsA("Animation") then
+            saveAndClear(anim)
+        end
+    end
+    clear(animate:FindFirstChild("walk"), "WalkAnim")
+    clear(animate:FindFirstChild("run"), "RunAnim")
+
+    local hum = character:FindFirstChildOfClass("Humanoid")
+    if hum then stopWalks(hum) end
+end
+
+local function enable()
+    local char = player.Character
+    if not char then return end
+    button.Text = "Restore Walk"
+    unwalk = true
+    savedAnims = {}
+
+    task.spawn(function()
+        scan(char)
+        if watcher then watcher:Disconnect() end
+        watcher = char.DescendantAdded:Connect(added)
+    end)
+end
+
+local function disable()
+    if watcher then watcher:Disconnect() watcher = nil end
+    restoreAnims()
+    savedAnims = {}
+    button.Text = "Unwalk Animation"
+    unwalk = false
+end
+
+local function toggleUnwalk()
+    if unwalk then
+        disable()
+    else
+        enable()
+    end
+end
+
+-- ボタン押下で切替
+button.MouseButton1Click:Connect(toggleUnwalk)
+
+-- キャラクターリスポーン対応
+player.CharacterAdded:Connect(function(c)
+    if unwalk then
+        task.spawn(function()
+            scan(c)
+            if watcher then watcher:Disconnect() end
+            watcher = c.DescendantAdded:Connect(added)
+        end)
+    end
+end)
+
+-- キーバインド追加（Uキー）
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.UserInputType == Enum.UserInputType.Keyboard then
+        if input.KeyCode == Enum.KeyCode.U then
+            toggleUnwalk()
+        end
+    end
+end)
